@@ -42,7 +42,7 @@ def embed(data: bytes, wm: TextWatermarker, wm_id: bytes) -> tuple[bytes, dict]:
     counter = 0
     changed_runs = 0
     tw = TextWatermarker(wm.key, layers=[l for l in wm.layers if l != "lineend"], zw_interval=wm.zw_interval)
-    tw.hg_threshold = wm.hg_threshold
+    tw.hg_threshold, tw.hs_threshold = wm.hg_threshold, wm.hs_threshold
     for para in _paragraphs(doc):
         runs = list(para.runs)
         if not runs:

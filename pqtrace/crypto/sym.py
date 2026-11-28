@@ -28,6 +28,12 @@ def aead_encrypt(key: bytes, plaintext: bytes, aad: bytes) -> tuple[bytes, bytes
     return nonce, AESGCM(key).encrypt(nonce, plaintext, aad)
 
 
+def aead_encrypt_nonce(key: bytes, nonce: bytes, plaintext: bytes, aad: bytes) -> bytes:
+    """Encrypt with a caller-chosen fresh nonce (used when the nonce must be
+    bound inside the associated data, e.g. the signed envelope header)."""
+    return AESGCM(key).encrypt(nonce, plaintext, aad)
+
+
 def aead_decrypt(key: bytes, nonce: bytes, ciphertext: bytes, aad: bytes) -> bytes:
     try:
         return AESGCM(key).decrypt(nonce, ciphertext, aad)

@@ -24,6 +24,7 @@ channel bit and the word is recovered with Chase decoding against the CRC.
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass, field
 
@@ -44,6 +45,7 @@ HOMOGLYPHS = {
 }
 LATIN_OF = {v: k for k, v in HOMOGLYPHS.items()}
 _TOKEN = re.compile(r"[^\W\d_]+")
+_SENT_END = re.compile(r"[.!?](?=\s)|\n")
 _ASCII_LETTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 W_FRAME, W_HOMOGLYPH, W_LINE = 4.0, 1.0, 1.0
@@ -60,9 +62,11 @@ class TextExtraction:
     wm_id: bytes | None
     flips: int = 0
     layers: dict = field(default_factory=dict)
+    decoded_with: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return {"wm_id": self.wm_id.hex() if self.wm_id else None, "bits_corrected": self.flips, "layers": self.layers}
+        return {"wm_id": self.wm_id.hex() if self.wm_id else None, "bits_corrected": self.flips,
+                "decoded_with": self.decoded_with, "layers": self.layers}
 
 
 def _frame(word: list[int]) -> str:
@@ -92,11 +96,12 @@ def _parse_frames(text: str) -> tuple[list[list[int]], list[tuple[int, int]]]:
 
 
 class TextWatermarker:
-    def __init__(self, key: bytes, layers=("zw", "homoglyph", "lineend"), zw_interval: int = 20, hg_rate: float = 0.4):
+    def __init__(self, key: bytes, layers=("zw", "homoglyph", "lineend"), zw_interval: int = 20, hg_rate: float = 0.2, hs_rate: float = 0.45):
         self.key = key
         self.layers = set(layers)
         self.zw_interval = max(2, zw_interval)
         self.hg_threshold = int(256 * hg_rate)
+        self.hs_threshold = int(256 * hs_rate)
 
     # ---------------------------------------------------------------- views
     @staticmethod
@@ -114,19 +119,43 @@ class TextWatermarker:
         return "".join(LATIN_OF.get(c, c) for c in s)
 
     def _hg_sites(self, norm: str):
-        """Yield (norm_index, bit_index, mask) for every keyed homoglyph site."""
+        """Yield (norm_index, bit_index, mask, family) for every keyed homoglyph site.
+
+        Family "w" is keyed by (previous word, word, letter): it survives
+        excerpts, reordering and re-flowing. Family "s" is keyed by the whole
+        whitespace-normalised sentence (digits included) and the word's
+        position in it: it gives distinct bits to boilerplate sentences that
+        differ only in numbers. The two families never share a site.
+        """
+        bounds = [0]
+        for m in _SENT_END.finditer(norm):
+            bounds.append(m.end())
+        bounds.append(len(norm) + 1)
+        sent_keys: dict[int, str] = {}
         prev, prev_end = "", -1
+        cur_sent, tok_in_sent = -1, 0
         for m in _TOKEN.finditer(norm):
             tok = m.group()
             if prev_end >= 0 and "\n" in norm[prev_end + 1 : m.start()]:
                 prev = ""  # context resets at line/paragraph breaks (text <-> DOCX parity)
+            si = bisect.bisect_right(bounds, m.start()) - 1
+            if si != cur_sent:
+                cur_sent, tok_in_sent = si, 0
+                if si not in sent_keys:
+                    seg = " ".join(norm[bounds[si] : bounds[si + 1]].split()).lower()
+                    sent_keys[si] = P.shake(b"", "sent|" + seg, 8).hex()
             if _eligible(tok):
                 low = tok.lower()
                 for j, c in enumerate(tok):
                     if c in HOMOGLYPHS:
                         h = P.shake(self.key, f"hg|{prev}|{low}|{j}", 4)
                         if h[0] < self.hg_threshold:
-                            yield m.start() + j, int.from_bytes(h[1:3], "big") % P.PAYLOAD_BITS, h[3] & 1
+                            yield m.start() + j, int.from_bytes(h[1:3], "big") % P.PAYLOAD_BITS, h[3] & 1, "w"
+                            continue
+                        h = P.shake(self.key, f"hs|{sent_keys[si]}|{tok_in_sent}|{j}", 4)
+                        if h[0] < self.hs_threshold:
+                            yield m.start() + j, int.from_bytes(h[1:3], "big") % P.PAYLOAD_BITS, h[3] & 1, "s"
+            tok_in_sent += 1
             prev, prev_end = tok.lower(), m.end() - 1
 
     def _line_site(self, content: str) -> tuple[int, int] | None:
@@ -156,7 +185,7 @@ class TextWatermarker:
                     for j in range(m.start(), m.end()):
                         if clean[j] != norm[j]:
                             out[idx[j]] = norm[j]
-            for ni, bit_idx, mask in self._hg_sites(norm):
+            for ni, bit_idx, mask, _fam in self._hg_sites(norm):
                 target = HOMOGLYPHS[norm[ni]] if word[bit_idx] ^ mask else norm[ni]
                 if clean[ni] != target:
                     out[idx[ni]] = target
@@ -210,20 +239,17 @@ class TextWatermarker:
         return "\n".join(lines), marks
 
     # --------------------------------------------------------------- extract
-    def votes(self, text: str) -> tuple[list[float], dict]:
-        soft = [0.0] * P.PAYLOAD_BITS
-        layer_votes: dict[str, list[tuple[int, int]]] = {"zw": [], "homoglyph": [], "lineend": []}
+    def votes(self, text: str) -> dict[str, list[tuple[int, int, float]]]:
+        """Per-layer observations: layer -> [(bit_index, observed_bit, weight)]."""
+        obs: dict[str, list[tuple[int, int, float]]] = {"zw": [], "homoglyph": [], "homoglyph_sentence": [], "lineend": []}
         frames, _ = _parse_frames(text)
         for w in frames:
-            for i, b in enumerate(w):
-                soft[i] += W_FRAME if b else -W_FRAME
-                layer_votes["zw"].append((i, b))
+            obs["zw"] += [(i, b, W_FRAME) for i, b in enumerate(w)]
         clean, _ = self._clean_view(text)
         norm = self._normalise(clean)
-        for ni, bit_idx, mask in self._hg_sites(norm):
+        for ni, bit_idx, mask, fam in self._hg_sites(norm):
             b = (1 if clean[ni] in LATIN_OF else 0) ^ mask
-            soft[bit_idx] += W_HOMOGLYPH if b else -W_HOMOGLYPH
-            layer_votes["homoglyph"].append((bit_idx, b))
+            obs["homoglyph" if fam == "w" else "homoglyph_sentence"].append((bit_idx, b, W_HOMOGLYPH))
         for line in text.split("\n"):
             body = line[:-1] if line.endswith("\r") else line
             stripped = body.rstrip(" ")
@@ -234,31 +260,51 @@ class TextWatermarker:
             if site is None:
                 continue
             bit_idx, mask = site
-            b = (1 if trailing == " " else 0) ^ mask
-            soft[bit_idx] += W_LINE if b else -W_LINE
-            layer_votes["lineend"].append((bit_idx, b))
-        return soft, {"frames": len(frames), **layer_votes}
+            obs["lineend"].append((bit_idx, (1 if trailing == " " else 0) ^ mask, W_LINE))
+        return obs
+
+    @staticmethod
+    def _soft(obs, layers) -> list[float]:
+        soft = [0.0] * P.PAYLOAD_BITS
+        for name in layers:
+            for i, b, w in obs[name]:
+                soft[i] += w if b else -w
+        return soft
+
+    # Decoding hypotheses: a layer whose context was destroyed (e.g. sentence
+    # keys after re-wording) only adds noise, so subsets are tried too; the
+    # CRC (and ultimately the ledger commitment) arbitrates.
+    HYPOTHESES = (
+        ("zw", "homoglyph", "homoglyph_sentence", "lineend"),
+        ("zw", "homoglyph", "lineend"),
+        ("zw", "homoglyph_sentence", "lineend"),
+        ("homoglyph", "homoglyph_sentence"),
+        ("homoglyph",),
+        ("homoglyph_sentence",),
+        ("lineend",),
+    )
 
     def extract(self, text: str) -> TextExtraction:
-        soft, lv = self.votes(text)
-        wm_id, flips = P.chase_decode(soft, self.key, max_flips=12)
+        obs = self.votes(text)
+        wm_id, flips, used = None, 0, None
+        for hyp in self.HYPOTHESES:
+            if not any(obs[l] for l in hyp):
+                continue
+            wm_id, flips = P.chase_decode(self._soft(obs, hyp), self.key, max_flips=16)
+            if wm_id:
+                used = hyp
+                break
         layers = {}
         word = P.encode(wm_id, self.key) if wm_id else None
-        for name in ("zw", "homoglyph", "lineend"):
-            v = lv[name]
+        for name, v in obs.items():
             info = {"observations": len(v)}
             if word and v:
-                agree = sum(1 for i, b in v if word[i] == b)
-                info["agreement"] = round(agree / len(v), 4)
-                info["bits_covered"] = len({i for i, _ in v})
-                # this layer alone decodes?
-                s = [0.0] * P.PAYLOAD_BITS
-                for i, b in v:
-                    s[i] += 1 if b else -1
-                info["decodes_alone"] = P.chase_decode(s, self.key, max_flips=8)[0] == wm_id
+                info["agreement"] = round(sum(1 for i, b, _ in v if word[i] == b) / len(v), 4)
+                info["bits_covered"] = len({i for i, _, _ in v})
+                info["decodes_alone"] = P.chase_decode(self._soft(obs, (name,)), self.key, max_flips=8)[0] == wm_id
             layers[name] = info
-        layers["zw"]["frames"] = lv["frames"]
-        return TextExtraction(wm_id, flips, layers)
+        layers["zw"]["frames"] = len(obs["zw"]) // P.PAYLOAD_BITS
+        return TextExtraction(wm_id, flips, layers, list(used) if used else [])
 
 
 def strip_invisible(text: str) -> str:
