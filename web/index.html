@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CyberShield Withdrawal Intelligence</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 6v9c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V6z' fill='%2312325b'/%3E%3Ccircle cx='16' cy='15' r='5' fill='none' stroke='%23f47230' stroke-width='2.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!-- ============================================================ login -->
+<div id="login-view" class="login hidden">
+  <form class="login-card" id="login-form" autocomplete="on">
+    <div class="restricted">Restricted - authorised LEA / FI personnel only</div>
+    <h1 class="logo"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 4 6v9c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V6z" fill="#12325b"/><circle cx="16" cy="15" r="5" fill="none" stroke="#f47230" stroke-width="2.5"/></svg>CyberShield</h1>
+    <p class="sub">Predictive cash-withdrawal intelligence for cybercrime complaints</p>
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Sign in</button>
+    <p id="login-error" class="miss hidden" role="alert"></p>
+    <div class="demo-users hidden" id="demo-users">
+      <b>Demo accounts</b> <span class="muted">(synthetic data; password <span class="mono" id="demo-pw">Demo@2026</span>)</span>
+      <div class="chips" id="demo-chips"></div>
+    </div>
+  </form>
+</div>
+
+<!-- ============================================================ app -->
+<div id="app-view" class="app hidden">
+  <header class="topbar">
+    <span class="logo"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 4 6v9c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V6z" fill="#fff" opacity=".15"/><path d="M16 2 4 6v9c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V6z" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="16" cy="15" r="5" fill="none" stroke="#f47230" stroke-width="2.5"/></svg>CyberShield</span>
+    <span class="live" id="live-status" title="Real-time alert stream"><i></i><span>Connecting…</span></span>
+    <span class="spacer"></span>
+    <button class="top-btn" id="bell" title="Unacknowledged alerts" aria-label="Unacknowledged alerts">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+      <span class="badge-count" id="bell-count">0</span>
+    </button>
+    <div class="who"><b id="who-name"></b><span id="who-role"></span></div>
+    <button class="top-btn" id="logout" title="Sign out">Sign out</button>
+  </header>
+
+  <nav class="sidebar" id="nav" aria-label="Main">
+    <div class="section">Intelligence</div>
+    <a href="#/map" data-view="map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg>Risk heatmap</a>
+    <a href="#/alerts" data-view="alerts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Alerts</a>
+    <a href="#/predict" data-view="predict"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/></svg>Predict</a>
+    <a href="#/networks" data-view="networks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7 7.5 10.5 16M17 7.5 13.5 16M7.5 6h9"/></svg>Mule networks</a>
+    <div class="section">Investigation</div>
+    <a href="#/cases" data-view="cases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M8 7V4h8v3"/></svg>Cases &amp; evidence</a>
+    <a href="#/model" data-view="model"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>Model performance</a>
+    <div class="section admin-only">Operations</div>
+    <a href="#/ops" data-view="ops" class="admin-only"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Notifications &amp; audit</a>
+    <div class="foot" id="nav-foot">Synthetic demo data. Not for operational use.</div>
+  </nav>
+
+  <main id="main">
+    <!-- ------------------------------------------------ risk map -->
+    <section class="view" id="view-map">
+      <div class="view-head">
+        <div><h2>Cash-withdrawal risk heatmap</h2><p id="map-sub">Predicted cash-out hotspots for the next 24 hours</p></div>
+        <div class="row"><span class="faint" id="map-updated"></span><button class="btn small" id="map-refresh">Refresh</button></div>
+      </div>
+      <div class="filters" id="map-filters">
+        <div class="field">Layer<div class="seg" id="layer-seg"><button data-layer="forecast" class="on">Predicted (24h)</button><button data-layer="observed">Observed cash-outs</button></div></div>
+        <label class="field">Crime category<select id="f-category"><option value="">All categories</option></select></label>
+        <label class="field">State<select id="f-state"><option value="">All states</option></select></label>
+        <label class="field">District<select id="f-district"><option value="">All districts</option></select></label>
+        <label class="field obs-only hidden">Period<select id="f-range"><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="custom">Custom…</option></select></label>
+        <label class="field obs-only custom-only hidden">From<input type="date" id="f-start"></label>
+        <label class="field obs-only custom-only hidden">To<input type="date" id="f-end"></label>
+      </div>
+      <div class="kpis" id="map-kpis"></div>
+      <div class="map-layout">
+        <div class="card"><div id="map" role="region" aria-label="Risk map"></div></div>
+        <div class="card side-panel" id="side-panel"></div>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ alerts -->
+    <section class="view" id="view-alerts">
+      <div class="view-head">
+        <div><h2>Alerts</h2><p>Real-time intelligence for your jurisdiction</p></div>
+      </div>
+      <div class="filters">
+        <label class="field">Status<select id="a-status"><option value="OPEN">Open</option><option value="">All</option></select></label>
+        <label class="field">Minimum severity<select id="a-sev"><option value="">Any</option></select></label>
+        <label class="field">Type<select id="a-type"><option value="">All types</option></select></label>
+        <label class="field">Search<input type="search" id="a-q" placeholder="Ref, complaint or account"></label>
+      </div>
+      <div class="split">
+        <div class="card alert-list" id="alert-list" aria-live="polite"></div>
+        <div class="card card-pad" id="alert-detail"><div class="empty">Select an alert to see the intelligence package.</div></div>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ predict -->
+    <section class="view" id="view-predict">
+      <div class="view-head">
+        <div><h2>Predict cash-out location</h2><p>What-if analysis for a complaint - nothing is stored and no alert is raised.</p></div>
+        <button class="btn small" id="p-sample">Fill from a recent complaint</button>
+      </div>
+      <div class="grid-2">
+        <form class="card card-pad" id="predict-form">
+          <div class="grid-2">
+            <label class="field">Victim district<select name="victim_district" required></select></label>
+            <label class="field">Category<select name="category" required></select></label>
+            <label class="field">Amount (Rs)<input type="number" name="amount" min="1" step="1" required value="85000"></label>
+            <label class="field">Payment mode<select name="payment_mode"></select></label>
+            <label class="field">Beneficiary account<input type="text" name="beneficiary_account" required placeholder="e.g. BK03123456789012"></label>
+            <label class="field">Beneficiary bank<select name="beneficiary_bank"></select></label>
+            <label class="field">Beneficiary branch district<select name="beneficiary_branch_district"><option value="">Unknown</option></select></label>
+            <label class="field">Suspect phone (hashed id)<input type="text" name="suspect_phone" placeholder="optional"></label>
+            <label class="field">Fraud time<input type="datetime-local" name="fraud_time"></label>
+            <label class="field">Complaint time<input type="datetime-local" name="complaint_time"></label>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn primary" type="submit">Predict</button>
+            <button class="btn admin-only" type="button" id="p-ingest" title="Ingest as a live complaint and raise an alert">Ingest as live complaint</button>
+          </div>
+        </form>
+        <div class="card card-pad" id="predict-result"><div class="empty">Enter complaint details to see the ranked cash-out locations.</div></div>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ networks -->
+    <section class="view" id="view-networks">
+      <div class="view-head">
+        <div><h2>Mule networks</h2><p>Accounts linked by shared device fingerprints and phone numbers</p></div>
+        <div class="seg" id="net-seg"><button data-tab="clusters" class="on lea-only">Networks</button><button data-tab="suspects">Unreported linked accounts</button></div>
+      </div>
+      <div class="kpis" id="net-kpis"></div>
+      <div class="card" id="net-body"></div>
+    </section>
+
+    <!-- ------------------------------------------------ cases -->
+    <section class="view" id="view-cases">
+      <div class="view-head">
+        <div><h2>Cases &amp; evidence</h2><p>Investigation notes and evidence with SHA-256 chain of custody</p></div>
+        <button class="btn primary small" id="c-new">New case</button>
+      </div>
+      <div class="split">
+        <div class="card alert-list" id="case-list"></div>
+        <div class="card card-pad" id="case-detail"><div class="empty">Select a case, or open one from an alert.</div></div>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ model -->
+    <section class="view" id="view-model">
+      <div class="view-head">
+        <div><h2>Model performance</h2><p>Strict temporal holdout and live bank feedback</p></div>
+      </div>
+      <div id="model-body"></div>
+    </section>
+
+    <!-- ------------------------------------------------ ops -->
+    <section class="view" id="view-ops">
+      <div class="view-head">
+        <div><h2>Notifications &amp; audit</h2><p>Delivery outbox (SMS, email, API webhooks), demo controls and the tamper-evident audit trail</p></div>
+      </div>
+      <div id="ops-body"></div>
+    </section>
+  </main>
+</div>
+<div id="toasts" aria-live="polite"></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/leaflet-heat.js"></script>
+<script src="vendor/chart.umd.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

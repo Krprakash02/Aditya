@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+var/
+*.joblib
+*.db
+*.db-wal
+*.db-shm
+demo_credentials.json
+.DS_Store
